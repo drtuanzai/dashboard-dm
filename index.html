@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ms">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prestasi diabetes | KK Bandar Tumpat</title>
+<style>
+:root{font:16px/1.5 system-ui,sans-serif;color:#172e37;background:#f2f6f5;--teal:#146953;--ink:#172e37}
+*{box-sizing:border-box}body{margin:0}main{width:min(1080px,92vw);margin:3rem auto}
+header{display:flex;justify-content:space-between;align-items:end;gap:1rem;flex-wrap:wrap;margin-bottom:1.5rem}
+h1,h2,p{margin:0}h1{font-size:clamp(1.8rem,5vw,3.2rem);line-height:1.05;letter-spacing:-.05em}
+h2{font-size:1.1rem}.clinic{color:var(--teal);font-weight:700;margin-bottom:.5rem}
+label{display:grid;gap:.25rem;font-weight:600}select{font:inherit;color:inherit;background:white;border:1px solid #a9bdb7;border-radius:.4rem;padding:.55rem}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.panel{background:white;border:1px solid #dce7e2;border-radius:.85rem;padding:1.15rem}
+.figures{display:grid;grid-template-columns:1fr 1fr;gap:.75rem;margin-top:1rem}.number{display:block;font-size:clamp(1.4rem,4vw,2.45rem);font-weight:750;line-height:1.2}
+.muted,small{color:#4b6365}.status{font-weight:700;color:#914127}.status.pass{color:#146953}section{margin-top:1rem}
+.chart{height:148px;display:grid;grid-template-columns:repeat(12,1fr);gap:.35rem;position:relative;margin:.8rem 0 .2rem;border-bottom:1px solid #cbd9d4}
+.target{position:absolute;left:0;right:0;border-top:2px dashed #80553a;pointer-events:none}
+.bar{align-self:end;background:#7eb6a7;border-radius:3px 3px 0 0;margin:0 10%}.bar.selected{background:#146953}
+.months{display:grid;grid-template-columns:repeat(12,1fr);gap:.35rem;text-align:center;font-size:.7rem}
+.scroll{overflow:auto;margin-top:.65rem}table{border-collapse:collapse;width:100%;white-space:nowrap;font-variant-numeric:tabular-nums}th,td{text-align:right;padding:.55rem .65rem;border-bottom:1px solid #e8efec}th:first-child,td:first-child{text-align:left}thead{background:#eef5f1}tbody tr[aria-current=true]{background:#dcefe6;font-weight:650}
+@media(max-width:700px){main{margin:1.4rem auto}.grid{grid-template-columns:1fr}}
+</style>
+<main>
+<header><div><p class="clinic">KK Bandar Tumpat · 2026</p><h1>Prestasi diabetes bulanan</h1></div><label>Bulan pelaporan<select id="month"></select></label></header>
+<div class="grid" id="kpis" aria-live="polite"></div>
+<section class="grid" id="charts" aria-label="Trend HbA1c bulanan"></section>
+<section class="panel">
+<h2>Ringkasan bulanan</h2>
+<div class="scroll"><table><thead><tr><th>Bulan</th><th>Ujian HbA1c</th><th>HbA1c ≥10%</th><th>HbA1c &lt;7%</th><th>Kes baharu</th><th>Kes cicir</th><th>Kadar cicir</th><th>Urin protein</th><th>Mikroalbumin</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p><small>KPI menggunakan jumlah ujian HbA1c sebagai pembahagi. Ujian berulang boleh merangkumi pesakit yang sama. Kadar cicir menggunakan bilangan kes yang perlu susulan sebagai pembahagi. Sumber data ialah reten bulanan klinik.</small></p>
+</section>
+</main>
+<script>
+// Satu baris bagi setiap bulan. Angka agregat daripada tab Reten.
+const source = [["Jan",11,438,48,198,56,23,41,116,85],["Feb",14,318,65,173,32,27,37,148,84],["Mac",9,329,68,78,23,9,20,87,47],["Apr",7,342,110,213,45,29,46,123,54],["Mei",11,296,82,240,66,25,34,44,24],["Jun",5,321,70,261,76,33,46,98,60],["Jul",13,298,80,261,63,32,65,90,58],["Ogos",10,360,70,229,51,23,55,149,91],["Sep",10,316,68,191,53,22,35,122,85],["Okt",13,412,22,215,52,25,48,170,112],["Nov",15,550,56,224,60,30,46,171,113],["Dis",0,0,0,0,0,0,0,0,0]];
+const months = source.map(([month, cases, due, missed, tests, low1, low2, high, urine, micro]) =>
+  ({month, cases, due, missed, tests, low: low1 + low2, high, urine, micro}));
+const kpis = [
+  {label: "HbA1c ≥10%", field: "high", target: .15, sign: "<", passes: v => v < .15},
+  {label: "HbA1c <7%", field: "low", target: .45, sign: ">", passes: v => v > .45}
+];
+const fmt = new Intl.NumberFormat("ms-MY");
+const pct = ratio => ratio === null ? "—" : (ratio * 100).toFixed(1) + "%";
+const esc = value => String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;");
+const last = months.findLastIndex(row => row.tests > 0);
+const first = months.find(row => row.tests > 0);
+const total = months.reduce((sum,r) => ({tests:sum.tests+r.tests,high:sum.high+r.high,low:sum.low+r.low}),{tests:0,high:0,low:0});
+const month = document.querySelector("#month");
+month.innerHTML = months.map((r,i) => `<option value="${i}">${esc(r.month)}</option>`).join("");
+month.value = Math.max(0,last);
+function figure(row,kpi,label){
+  const ratio = row.tests ? row[kpi.field] / row.tests : null;
+  const passed = ratio !== null && kpi.passes(ratio);
+  return `<div><small>${esc(label)}</small><span class="number">${pct(ratio)}</span>
+    <small>${row.tests ? fmt.format(row[kpi.field]) + " / " + fmt.format(row.tests) + " ujian" : "Tiada ujian"}</small>
+    <div class="status ${passed ? "pass" : ""}">${ratio === null ? "" : passed ? "Capai" : "Belum capai"}</div></div>`;
+}
+function render(){
+  const selected = Number(month.value);
+  const current = months[selected];
+  document.querySelector("#kpis").innerHTML = kpis.map(kpi => `<article class="panel">
+    <h2>${esc(kpi.label)}</h2><p class="muted">Sasaran ${esc(kpi.sign)} ${Math.round(kpi.target * 100)}%</p>
+    <div class="figures">${figure(current,kpi,current.month)}${figure(total,kpi,last < 0 ? "Agregat" : "Agregat " + first.month + "–" + months[last].month)}</div></article>`).join("");
+  document.querySelector("#charts").innerHTML = kpis.map(kpi => {
+    const values = months.map(r => r.tests ? r[kpi.field] / r.tests : null);
+    const max = Math.max(.5, ...values);
+    return `<article class="panel"><h2>Trend ${esc(kpi.label)}</h2><small>Garis putus-putus menunjukkan sasaran</small>
+      <div class="chart" aria-hidden="true"><div class="target" style="bottom:${100*kpi.target/max}%"></div>${values.map((value,i) =>
+      `<div title="${esc(months[i].month)} ${pct(value)}" class="bar ${i===selected ? "selected" : ""}" style="height:${100*(value??0)/max}%"></div>`).join("")}</div>
+      <div class="months" aria-hidden="true">${months.map(r=>`<span>${esc(r.month)}</span>`).join("")}</div></article>`;
+  }).join("");
+  document.querySelector("#rows").innerHTML = months.map((r,i) => {
+    const reported = r.tests || r.due || r.cases || r.missed || r.urine || r.micro;
+    const values = [r.tests || "—", pct(r.tests ? r.high/r.tests : null), pct(r.tests ? r.low/r.tests : null),
+      reported ? r.cases : "—", reported ? r.missed : "—", pct(r.due ? r.missed/r.due : null), reported ? r.urine : "—", reported ? r.micro : "—"];
+    return `<tr aria-current="${i===selected}"><th scope="row">${esc(r.month)}</th>${values.map(v=>`<td>${esc(v)}</td>`).join("")}</tr>`;
+  }).join("");
+}
+month.addEventListener("change",render);
+render();
+</script>
+</html>
